@@ -397,6 +397,8 @@ static const config_var_t option_vars_[] = {
   V(ControlPortFileGroupReadable,BOOL,     "0"),
   V(ControlPortWriteToFile,      FILENAME, NULL),
   VAR_NODUMP("__ControlPortWriteToFile", FILENAME, ControlPortWriteToFile, NULL),
+  V(SocksPortWriteToFile,       FILENAME, NULL),
+  VAR_NODUMP("__SocksPortWriteToFile", FILENAME, SocksPortWriteToFile, NULL),
   V(ControlSocket,               LINELIST, NULL),
   V(ControlSocketsGroupWritable, BOOL,     "0"),
   V(UnixSocksGroupWritable,    BOOL,     "0"),
@@ -1716,6 +1718,8 @@ options_start_listener_transaction(const or_options_t *old_options,
 
   /* Write control ports to disk now that the listeners have their ports. */
   control_ports_write_to_file();
+  /* Write SOCKS ports to disk now that the listeners have their ports. */
+  socks_ports_write_to_file();
 
   if (options->DisableNetwork) {
     /* Aggressively close non-controller stuff, NOW */

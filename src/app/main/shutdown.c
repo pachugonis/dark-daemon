@@ -68,6 +68,8 @@ tor_cleanup(void)
     tor_remove_file(options->PidFile);
     /* Remove control port file */
     tor_remove_file(options->ControlPortWriteToFile);
+    /* Remove SOCKS port file */
+    tor_remove_file(options->SocksPortWriteToFile);
     /* Remove cookie authentication file */
     {
       char *cookie_fname = get_controller_cookie_file_name();

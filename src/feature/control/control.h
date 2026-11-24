@@ -24,6 +24,7 @@ const control_connection_t *CONST_TO_CONTROL_CONN(const connection_t *);
 #define CONTROL_CONN_STATE_MAX_ 2
 
 void control_ports_write_to_file(void);
+void socks_ports_write_to_file(void);
 
 /** Log information about the connection <b>conn</b>, protecting it as with
  * CONN_LOG_PROTECT. Example:

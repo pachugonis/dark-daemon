@@ -922,6 +922,8 @@ struct or_options_t {
 
   /** File where we should write the ControlPort. */
   char *ControlPortWriteToFile;
+  /** File where we should write the SOCKS ports. */
+  char *SocksPortWriteToFile;
   /** Should that file be group-readable? */
   int ControlPortFileGroupReadable;
 

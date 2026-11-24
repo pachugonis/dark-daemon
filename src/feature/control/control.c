@@ -173,7 +173,39 @@ control_ports_write_to_file(void)
   smartlist_free(lines);
 }
 
+/** Write all of the open SOCKS ports to SocksPortWriteToFile */
+void
+socks_ports_write_to_file(void)
+{
+  smartlist_t *lines;
+  char *joined = NULL;
+  const or_options_t *options = get_options();
+
+  if (!options->SocksPortWriteToFile)
+    return;
+
+  lines = smartlist_new();
+
+  SMARTLIST_FOREACH_BEGIN(get_connection_array(), const connection_t *, conn) {
+    if (conn->type != CONN_TYPE_AP_LISTENER || conn->marked_for_close)
+      continue;
+    smartlist_add_asprintf(lines, "PORT=%s:%d\n", conn->address, conn->port);
+  } SMARTLIST_FOREACH_END(conn);
+
+  joined = smartlist_join_strings(lines, "", 0, NULL);
+
+  if (write_str_to_file(options->SocksPortWriteToFile, joined, 0) < 0) {
+    log_warn(LD_GENERAL, "Writing %s failed: %s",
+             options->SocksPortWriteToFile, strerror(errno));
+  }
+
+  tor_free(joined);
+  SMARTLIST_FOREACH(lines, char *, cp, tor_free(cp));
+  smartlist_free(lines);
+}
+
 const struct signal_name_t signal_table[] = {
+
   /* NOTE: this table is used for handling SIGNAL commands and generating
    * SIGNAL events.  Order is significant: if there are two entries for the
    * same numeric signal, the first one is the canonical name generated
