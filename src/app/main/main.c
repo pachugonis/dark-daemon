@@ -952,6 +952,15 @@ sandbox_init_filter(void)
   OPEN_DATADIR_SUFFIX("unparseable-desc", ".tmp");
   OPEN_DATADIR_SUFFIX("v3-status-votes", ".tmp");
   OPEN_DATADIR("key-pinning-journal");
+
+  /* The names registry's snapshot, the record of what was accepted from it
+   * and the pins are read and rewritten while tor runs. The directory is
+   * opened when the pins are written, and created then if it is missing. */
+  OPEN_DATADIR("dark_names");
+  OPEN_DATADIR2("dark_names", "snapshot");
+  OPEN_DATADIR2_SUFFIX("dark_names", "accepted", ".tmp");
+  OPEN_DATADIR2_SUFFIX("dark_names", "pins", ".tmp");
+
   OPEN("/dev/srandom");
   OPEN("/dev/urandom");
   OPEN("/dev/random");
@@ -1058,6 +1067,9 @@ sandbox_init_filter(void)
   RENAME_SUFFIX("unparseable-desc", ".tmp");
   RENAME_SUFFIX("v3-status-votes", ".tmp");
 
+  RENAME_SUFFIX2("dark_names", "accepted", ".tmp");
+  RENAME_SUFFIX2("dark_names", "pins", ".tmp");
+
   if (options->BridgeAuthoritativeDir)
     RENAME_SUFFIX("networkstatus-bridges", ".tmp");
 
@@ -1089,6 +1101,7 @@ sandbox_init_filter(void)
   STAT_DATADIR("lock");
   STAT_DATADIR("state");
   STAT_DATADIR("router-stability");
+  STAT_DATADIR2("dark_names", "pins");
 
   STAT_CACHEDIR("cached-extrainfo.new");
 
