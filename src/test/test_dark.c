@@ -376,7 +376,8 @@ vector_root_key(void)
 /** Parse the snapshot <b>text</b> as of the time <b>now</b>. */
 static darknames_snapshot_t *
 parse_vector(const char *text, time_t now,
-             const darknames_freshness_t *accepted, const char **problem)
+             const darknames_freshness_t *accepted,
+             darknames_reason_t *problem)
 {
   return darknames_snapshot_parse(text, strlen(text), vector_root_key(), now,
                                   accepted, problem);
@@ -427,14 +428,14 @@ test_dark_names_snapshot(void *arg)
 {
   (void)arg;
   const time_t created = DARK_VECTOR_CREATED;
-  const char *problem = "unset";
+  darknames_reason_t problem = DARKNAMES_REASON_MALFORMED;
   char address[HS_SERVICE_ADDR_LEN_BASE32 + 1];
   darknames_snapshot_t *snapshot = NULL;
   static const char *keywords[] = { "signature", "names", "head" };
 
   snapshot = parse_vector(DARK_VECTOR_VALID, created, NULL, &problem);
   tt_assert(snapshot);
-  tt_ptr_op(problem, OP_EQ, NULL);
+  tt_int_op(problem, OP_EQ, DARKNAMES_REASON_NONE);
   tt_int_op(darknames_snapshot_n_names(snapshot), OP_EQ, 6);
 
 #define LOOKUP(name, now) \
@@ -496,41 +497,46 @@ test_dark_names_snapshot_rejected(void *arg)
   const time_t created = DARK_VECTOR_CREATED;
   const size_t valid_len = strlen(DARK_VECTOR_VALID);
   char *copy = NULL;
-  const char *problem;
+  darknames_reason_t problem = DARKNAMES_REASON_NONE;
   static const struct {
     const char *text;
     time_t now;
-    const char *problem;
+    darknames_reason_t problem;
   } cases[] = {
     /* Not what the registry signed. */
     { DARK_VECTOR_TAMPERED, DARK_VECTOR_CREATED,
-      "it is not signed by the signing key" },
+      DARKNAMES_REASON_BAD_SIGNATURE },
     { DARK_VECTOR_WRONG_ROOT, DARK_VECTOR_CREATED,
-      "its signing key is not certified by the root key" },
+      DARKNAMES_REASON_BAD_CERTIFICATE },
     /* Signed, and out of date. */
     { DARK_VECTOR_VALID, DARK_VECTOR_VALID_UNTIL + 1,
-      "it is no longer valid" },
+      DARKNAMES_REASON_EXPIRED },
     { DARK_VECTOR_SHORT_CERTIFICATE, DARK_VECTOR_CREATED + DARK_VECTOR_DAY + 1,
-      "the certificate of its signing key has expired" },
+      DARKNAMES_REASON_CERTIFICATE_EXPIRED },
     /* Signed, and not made the way the format says. */
-    { DARK_VECTOR_UNSORTED, DARK_VECTOR_CREATED, "it is malformed" },
-    { DARK_VECTOR_DUPLICATE, DARK_VECTOR_CREATED, "it is malformed" },
-    { DARK_VECTOR_COUNT_LOW, DARK_VECTOR_CREATED, "it is malformed" },
-    { DARK_VECTOR_COUNT_HIGH, DARK_VECTOR_CREATED, "it is malformed" },
-    { DARK_VECTOR_UNKNOWN_LINE, DARK_VECTOR_CREATED, "it is malformed" },
-    { DARK_VECTOR_LEADING_ZERO, DARK_VECTOR_CREATED, "it is malformed" },
+    { DARK_VECTOR_UNSORTED, DARK_VECTOR_CREATED, DARKNAMES_REASON_MALFORMED },
+    { DARK_VECTOR_DUPLICATE, DARK_VECTOR_CREATED, DARKNAMES_REASON_MALFORMED },
+    { DARK_VECTOR_COUNT_LOW, DARK_VECTOR_CREATED, DARKNAMES_REASON_MALFORMED },
+    { DARK_VECTOR_COUNT_HIGH, DARK_VECTOR_CREATED,
+      DARKNAMES_REASON_MALFORMED },
+    { DARK_VECTOR_UNKNOWN_LINE, DARK_VECTOR_CREATED,
+      DARKNAMES_REASON_MALFORMED },
+    { DARK_VECTOR_LEADING_ZERO, DARK_VECTOR_CREATED,
+      DARKNAMES_REASON_MALFORMED },
     /* Not a snapshot at all. */
-    { "", DARK_VECTOR_CREATED, "it is malformed" },
-    { "\n", DARK_VECTOR_CREATED, "it is malformed" },
-    { "dark-names-snapshot 1\n", DARK_VECTOR_CREATED, "it is malformed" },
-    { "dark-names-snapshot 2\n\n\n", DARK_VECTOR_CREATED, "it is malformed" },
+    { "", DARK_VECTOR_CREATED, DARKNAMES_REASON_MALFORMED },
+    { "\n", DARK_VECTOR_CREATED, DARKNAMES_REASON_MALFORMED },
+    { "dark-names-snapshot 1\n", DARK_VECTOR_CREATED,
+      DARKNAMES_REASON_MALFORMED },
+    { "dark-names-snapshot 2\n\n\n", DARK_VECTOR_CREATED,
+      DARKNAMES_REASON_MALFORMED },
   };
 
   for (unsigned i = 0; i < ARRAY_LENGTH(cases); ++i) {
-    problem = NULL;
+    problem = DARKNAMES_REASON_NONE;
     tt_ptr_op(parse_vector(cases[i].text, cases[i].now, NULL, &problem),
               OP_EQ, NULL);
-    tt_str_op(problem, OP_EQ, cases[i].problem);
+    tt_int_op(problem, OP_EQ, cases[i].problem);
   }
 
   /* The good snapshot, cut short of its last newline, or with one more. */
@@ -546,7 +552,7 @@ test_dark_names_snapshot_rejected(void *arg)
   copy[valid_len / 2] = '\0';
   tt_ptr_op(darknames_snapshot_parse(copy, valid_len, vector_root_key(),
                                      created, NULL, &problem), OP_EQ, NULL);
-  tt_str_op(problem, OP_EQ, "it is malformed");
+  tt_int_op(problem, OP_EQ, DARKNAMES_REASON_MALFORMED);
 
  done:
   tor_free(copy);
@@ -558,7 +564,7 @@ test_dark_names_rollback(void *arg)
 {
   (void)arg;
   const time_t created = DARK_VECTOR_CREATED;
-  const char *problem;
+  darknames_reason_t problem = DARKNAMES_REASON_NONE;
   darknames_snapshot_t *snapshot = NULL;
   darknames_freshness_t accepted;
 
@@ -585,8 +591,7 @@ test_dark_names_rollback(void *arg)
     accepted = newer[i];
     tt_ptr_op(parse_vector(DARK_VECTOR_VALID, created, &accepted, &problem),
               OP_EQ, NULL);
-    tt_str_op(problem, OP_EQ,
-              "it is older than one that was accepted before");
+    tt_int_op(problem, OP_EQ, DARKNAMES_REASON_ROLLBACK);
   }
 
  done:
@@ -602,7 +607,7 @@ test_dark_names_mutations(void *arg)
   (void)arg;
   const char *valid = DARK_VECTOR_VALID;
   const size_t len = strlen(valid);
-  const char *problem;
+  darknames_reason_t problem = DARKNAMES_REASON_NONE;
   char *mutated = NULL;
   uint32_t rng = 0x6461726b;
 
@@ -643,13 +648,95 @@ test_dark_names_mutations(void *arg)
                                        vector_root_key(),
                                        DARK_VECTOR_CREATED, NULL, &problem),
               OP_EQ, NULL);
-    tt_assert(problem);
+    tt_int_op(problem, OP_NE, DARKNAMES_REASON_NONE);
     tor_free(mutated);
   }
 #undef NEXT_RANDOM
 
  done:
   tor_free(mutated);
+}
+
+/** The status is one line, and it is what the browser reads: a full status,
+ * and the token of every reason and state. */
+static void
+test_dark_names_status(void *arg)
+{
+  (void)arg;
+  darknames_status_t status;
+  char *line = NULL, *wanted = NULL;
+  static const struct {
+    darknames_reason_t reason;
+    const char *token;
+  } reasons[] = {
+    { DARKNAMES_REASON_NONE, "none" },
+    { DARKNAMES_REASON_NO_ROOT_KEY, "no_root_key" },
+    { DARKNAMES_REASON_NO_FILE, "no_file" },
+    { DARKNAMES_REASON_MALFORMED, "malformed" },
+    { DARKNAMES_REASON_BAD_CERTIFICATE, "bad_certificate" },
+    { DARKNAMES_REASON_BAD_SIGNATURE, "bad_signature" },
+    { DARKNAMES_REASON_NEVER_VALID, "never_valid" },
+    { DARKNAMES_REASON_EXPIRED, "expired" },
+    { DARKNAMES_REASON_CERTIFICATE_EXPIRED, "certificate_expired" },
+    { DARKNAMES_REASON_ROLLBACK, "rollback" },
+  };
+  static const struct {
+    darknames_state_t state;
+    const char *token;
+  } states[] = {
+    { DARKNAMES_STATE_NONE, "none" },
+    { DARKNAMES_STATE_VALID, "valid" },
+    { DARKNAMES_STATE_EXPIRED, "expired" },
+  };
+
+  memset(&status, 0, sizeof(status));
+  status.state = DARKNAMES_STATE_VALID;
+  status.reason = DARKNAMES_REASON_NONE;
+  status.valid_until = 1800086400;
+  status.head_index = 13;
+  status.names = 6;
+  status.checked_at = 1800000000;
+  line = darknames_status_format(&status);
+  tt_str_op(line, OP_EQ,
+            "state=valid reason=none valid_until=1800086400 "
+            "head_index=13 names=6 checked_at=1800000000");
+  tor_free(line);
+
+  /* The order of the fields is part of what the browser reads. */
+  for (unsigned i = 0; i < ARRAY_LENGTH(reasons); ++i) {
+    status.reason = reasons[i].reason;
+    tor_asprintf(&wanted,
+                 "state=valid reason=%s valid_until=1800086400 "
+                 "head_index=13 names=6 checked_at=1800000000",
+                 reasons[i].token);
+    line = darknames_status_format(&status);
+    tt_str_op(line, OP_EQ, wanted);
+    tor_free(line);
+    tor_free(wanted);
+  }
+  status.reason = DARKNAMES_REASON_NONE;
+  for (unsigned i = 0; i < ARRAY_LENGTH(states); ++i) {
+    status.state = states[i].state;
+    tor_asprintf(&wanted,
+                 "state=%s reason=none valid_until=1800086400 "
+                 "head_index=13 names=6 checked_at=1800000000",
+                 states[i].token);
+    line = darknames_status_format(&status);
+    tt_str_op(line, OP_EQ, wanted);
+    tor_free(line);
+    tor_free(wanted);
+  }
+
+  /* Nothing about a name can be in it: that is all that it is given. */
+  memset(&status, 0, sizeof(status));
+  line = darknames_status_format(&status);
+  tt_str_op(line, OP_EQ,
+            "state=none reason=none valid_until=0 head_index=0 names=0"
+            " checked_at=0");
+
+ done:
+  tor_free(line);
+  tor_free(wanted);
 }
 
 /** Write <b>text</b> where the helper leaves the snapshot for us. */
@@ -689,17 +776,31 @@ test_dark_names_lookup(void *arg)
   or_options_t *options = get_options_mutable();
   char address[HS_SERVICE_ADDR_LEN_BASE32 + 1];
   char *accepted = NULL, *fname = NULL;
+  darknames_status_t status;
 
   use_names_directory("dark_names_lookup");
 
   /* The built-in root key does not vouch for the test-vector snapshot. */
   write_snapshot_file(DARK_VECTOR_VALID);
   tt_int_op(darknames_lookup("site", address), OP_EQ, DARKNAME_UNAVAILABLE);
+  darknames_get_status(&status);
+  tt_int_op(status.state, OP_EQ, DARKNAMES_STATE_NONE);
+  tt_int_op(status.reason, OP_EQ, DARKNAMES_REASON_BAD_CERTIFICATE);
+  tt_u64_op(status.valid_until, OP_EQ, 0);
+  tt_u64_op(status.head_index, OP_EQ, 0);
+  tt_int_op(status.names, OP_EQ, 0);
 
   options->DarkNamesRootKey = tor_strdup(DARK_VECTOR_ROOT_KEY);
   tt_int_op(darknames_lookup("site", address), OP_EQ, DARKNAME_FOUND);
   tt_str_op(address, OP_EQ, DARK_VECTOR_ADDRESS_SHOP);
   tt_int_op(darknames_lookup("nosuch", address), OP_EQ, DARKNAME_NOT_FOUND);
+  darknames_get_status(&status);
+  tt_int_op(status.state, OP_EQ, DARKNAMES_STATE_VALID);
+  tt_int_op(status.reason, OP_EQ, DARKNAMES_REASON_NONE);
+  tt_u64_op(status.valid_until, OP_EQ, DARK_VECTOR_VALID_UNTIL);
+  tt_u64_op(status.head_index, OP_EQ, DARK_VECTOR_HEAD_INDEX);
+  tt_int_op(status.names, OP_EQ, 6);
+  tt_assert(status.checked_at != 0);
 
   /* We wrote down what we accepted. */
   fname = get_datadir_fname2("dark_names", "accepted");
@@ -717,11 +818,17 @@ test_dark_names_lookup(void *arg)
   write_snapshot_file(DARK_VECTOR_WRONG_ROOT);
   tt_int_op(darknames_lookup("shop", address), OP_EQ, DARKNAME_FOUND);
   tt_str_op(address, OP_EQ, DARK_VECTOR_ADDRESS_SHOP);
+  darknames_get_status(&status);
+  tt_int_op(status.state, OP_EQ, DARKNAMES_STATE_VALID);
+  tt_int_op(status.reason, OP_EQ, DARKNAMES_REASON_BAD_CERTIFICATE);
   expect_single_log_msg_containing(
                           "its signing key is not certified by the root key");
   mock_clean_saved_logs();
   write_snapshot_file("garbage\n");
   tt_int_op(darknames_lookup("site", address), OP_EQ, DARKNAME_FOUND);
+  darknames_get_status(&status);
+  tt_int_op(status.state, OP_EQ, DARKNAMES_STATE_VALID);
+  tt_int_op(status.reason, OP_EQ, DARKNAMES_REASON_MALFORMED);
   /* This one ends with the signature of the snapshot we hold, so it is taken
    * for that snapshot and not read at all: its changed address is not
    * what "shop" resolves to. */
@@ -730,15 +837,34 @@ test_dark_names_lookup(void *arg)
   write_snapshot_file(DARK_VECTOR_TAMPERED);
   tt_int_op(darknames_lookup("shop", address), OP_EQ, DARKNAME_FOUND);
   tt_str_op(address, OP_EQ, DARK_VECTOR_ADDRESS_SHOP);
+  /* It was not examined: a file that ends as the one in use does is taken
+   * for it. */
+  darknames_get_status(&status);
+  tt_int_op(status.reason, OP_EQ, DARKNAMES_REASON_NONE);
   teardown_capture_of_logs();
+
+  /* Examined anew, it is not signed by the key that it says. */
+  write_snapshot_file("garbage\n");
+  tt_int_op(darknames_lookup("site", address), OP_EQ, DARKNAME_FOUND);
+  write_snapshot_file(DARK_VECTOR_TAMPERED);
+  tt_int_op(darknames_lookup("site", address), OP_EQ, DARKNAME_FOUND);
+  darknames_get_status(&status);
+  tt_int_op(status.state, OP_EQ, DARKNAMES_STATE_VALID);
+  tt_int_op(status.reason, OP_EQ, DARKNAMES_REASON_BAD_SIGNATURE);
 
   /* A good file takes its place. */
   write_snapshot_file(DARK_VECTOR_EXTRA_FIELDS);
   tt_int_op(darknames_lookup("site", address), OP_EQ, DARKNAME_FOUND);
+  darknames_get_status(&status);
+  tt_int_op(status.state, OP_EQ, DARKNAMES_STATE_VALID);
+  tt_int_op(status.reason, OP_EQ, DARKNAMES_REASON_NONE);
 
   /* The snapshot we hold goes out of date like any other. */
   update_approx_time(DARK_VECTOR_VALID_UNTIL + 1);
   tt_int_op(darknames_lookup("site", address), OP_EQ, DARKNAME_UNAVAILABLE);
+  darknames_get_status(&status);
+  tt_int_op(status.state, OP_EQ, DARKNAMES_STATE_EXPIRED);
+  tt_int_op(status.reason, OP_EQ, DARKNAMES_REASON_NONE);
   update_approx_time(DARK_VECTOR_CREATED);
 
   /* Under another root key it was never vouched for. */
@@ -747,6 +873,9 @@ test_dark_names_lookup(void *arg)
     tor_strdup("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
   setup_full_capture_of_logs(LOG_WARN);
   tt_int_op(darknames_lookup("site", address), OP_EQ, DARKNAME_UNAVAILABLE);
+  darknames_get_status(&status);
+  tt_int_op(status.state, OP_EQ, DARKNAMES_STATE_NONE);
+  tt_int_op(status.reason, OP_EQ, DARKNAMES_REASON_BAD_CERTIFICATE);
   teardown_capture_of_logs();
 
   /* And once we have accepted a newer snapshot, this one is a step back. */
@@ -755,6 +884,9 @@ test_dark_names_lookup(void *arg)
   tt_int_op(write_str_to_file(fname, "14 1800000000\n", 1), OP_EQ, 0);
   setup_full_capture_of_logs(LOG_WARN);
   tt_int_op(darknames_lookup("site", address), OP_EQ, DARKNAME_UNAVAILABLE);
+  darknames_get_status(&status);
+  tt_int_op(status.state, OP_EQ, DARKNAMES_STATE_NONE);
+  tt_int_op(status.reason, OP_EQ, DARKNAMES_REASON_ROLLBACK);
   teardown_capture_of_logs();
 
  done:
@@ -1072,6 +1204,7 @@ struct testcase_t dark_tests[] = {
   DARK_TEST(names_snapshot_rejected, 0),
   DARK_TEST(names_rollback, 0),
   DARK_TEST(names_mutations, 0),
+  DARK_TEST(names_status, 0),
   DARK_TEST(names_lookup, TT_FORK),
   DARK_TEST(names_are_not_logged, TT_FORK),
   DARK_TEST(client_resolves_names, TT_FORK),

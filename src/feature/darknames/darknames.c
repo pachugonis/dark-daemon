@@ -259,17 +259,17 @@ darknames_snapshot_free_(darknames_snapshot_t *snapshot)
  * lines to parse run from <b>cp</b> to <b>end</b>, and are all that is left
  * of the snapshot after its first two lines and before its last.
  *
- * Return false, and set *<b>problem_out</b>, if they are not what the format
- * says they are. */
+ * Return false, and set *<b>problem_out</b> to why, if they are not what the
+ * format says they are. */
 static bool
 parse_authenticated_body(darknames_snapshot_t *snapshot, const char *cp,
-                         const char *end, const char **problem_out)
+                         const char *end, darknames_reason_t *problem_out)
 {
   field_t f[MAX_FIELDS];
   uint64_t n_names;
   char previous[DARKNAME_MAX_LEN + 1] = "";
 
-  *problem_out = "it is malformed";
+  *problem_out = DARKNAMES_REASON_MALFORMED;
   if (!next_keyword_line(&cp, end, "head", 2, f) ||
       !field_to_uint(&f[1], &snapshot->head_index) ||
       !field_is_spelled_in(&f[2], HEX_DIGEST256_LEN, "0123456789abcdef"))
@@ -337,14 +337,14 @@ parse_authenticated_body(darknames_snapshot_t *snapshot, const char *cp,
  * older.
  *
  * Return a new snapshot, or NULL if this one must not be used; then
- * *<b>problem_out</b> is set to a string constant that says why.
+ * *<b>problem_out</b> is set to the reason.
  */
 STATIC darknames_snapshot_t *
 darknames_snapshot_parse(const char *text, size_t len,
                          const ed25519_public_key_t *root_key,
                          time_t now,
                          const darknames_freshness_t *accepted,
-                         const char **problem_out)
+                         darknames_reason_t *problem_out)
 {
   const char *cp = text, *end = text + len;
   const char *certified, *last_line;
@@ -357,7 +357,7 @@ darknames_snapshot_parse(const char *text, size_t len,
 
   /* Until the signatures have been checked, we look at as little of the text
    * as it takes to check them: three lines. */
-  *problem_out = "it is malformed";
+  *problem_out = DARKNAMES_REASON_MALFORMED;
   if (len < 2 || text[len - 1] != '\n' || memchr(text, '\0', len))
     return NULL;
   if (!next_line(&cp, end, f, &n) || n != 2 ||
@@ -376,7 +376,7 @@ darknames_snapshot_parse(const char *text, size_t len,
   if (ed25519_checksig_prefixed(&signature, (const uint8_t *)certified,
                                 (size_t)(f[2].s + f[2].len - certified),
                                 SIGNING_KEY_DOMAIN, root_key) < 0) {
-    *problem_out = "its signing key is not certified by the root key";
+    *problem_out = DARKNAMES_REASON_BAD_CERTIFICATE;
     return NULL;
   }
 
@@ -396,7 +396,7 @@ darknames_snapshot_parse(const char *text, size_t len,
   if (ed25519_checksig_prefixed(&signature, (const uint8_t *)text,
                                 (size_t)(last_line - text),
                                 SNAPSHOT_DOMAIN, &signing_key) < 0) {
-    *problem_out = "it is not signed by the signing key";
+    *problem_out = DARKNAMES_REASON_BAD_SIGNATURE;
     return NULL;
   }
 
@@ -408,24 +408,24 @@ darknames_snapshot_parse(const char *text, size_t len,
     goto err;
 
   if (snapshot->created > snapshot->valid_until) {
-    *problem_out = "it was never valid";
+    *problem_out = DARKNAMES_REASON_NEVER_VALID;
     goto err;
   }
   if (now < 0 || (uint64_t)now > snapshot->valid_until) {
-    *problem_out = "it is no longer valid";
+    *problem_out = DARKNAMES_REASON_EXPIRED;
     goto err;
   }
   if ((uint64_t)now > snapshot->certificate_expires) {
-    *problem_out = "the certificate of its signing key has expired";
+    *problem_out = DARKNAMES_REASON_CERTIFICATE_EXPIRED;
     goto err;
   }
   if (accepted && (snapshot->head_index < accepted->head_index ||
                    snapshot->created < accepted->created)) {
-    *problem_out = "it is older than one that was accepted before";
+    *problem_out = DARKNAMES_REASON_ROLLBACK;
     goto err;
   }
 
-  *problem_out = NULL;
+  *problem_out = DARKNAMES_REASON_NONE;
   return snapshot;
 
  err:
@@ -462,12 +462,76 @@ darknames_snapshot_n_names(const darknames_snapshot_t *snapshot)
   return strmap_size(snapshot->names);
 }
 
+/** How each reason is named in the control port, and said in a log. */
+static const struct {
+  darknames_reason_t reason;
+  const char *token;
+  const char *description;
+} darknames_reasons[] = {
+  { DARKNAMES_REASON_NONE, "none", "it was accepted" },
+  { DARKNAMES_REASON_NO_ROOT_KEY, "no_root_key",
+    "there is no root key to check it against" },
+  { DARKNAMES_REASON_NO_FILE, "no_file", "it could not be read" },
+  { DARKNAMES_REASON_MALFORMED, "malformed", "it is malformed" },
+  { DARKNAMES_REASON_BAD_CERTIFICATE, "bad_certificate",
+    "its signing key is not certified by the root key" },
+  { DARKNAMES_REASON_BAD_SIGNATURE, "bad_signature",
+    "it is not signed by the signing key" },
+  { DARKNAMES_REASON_NEVER_VALID, "never_valid", "it was never valid" },
+  { DARKNAMES_REASON_EXPIRED, "expired", "it is no longer valid" },
+  { DARKNAMES_REASON_CERTIFICATE_EXPIRED, "certificate_expired",
+    "the certificate of its signing key has expired" },
+  { DARKNAMES_REASON_ROLLBACK, "rollback",
+    "it is older than one that was accepted before" },
+};
+
+/** The token that a reason is known by in the control port. */
+static const char *
+reason_token(darknames_reason_t reason)
+{
+  for (unsigned i = 0; i < ARRAY_LENGTH(darknames_reasons); ++i) {
+    if (darknames_reasons[i].reason == reason)
+      return darknames_reasons[i].token;
+  }
+  return "unknown";
+}
+
+/** How to say in a log why the snapshot file was not taken. */
+static const char *
+reason_description(darknames_reason_t reason)
+{
+  for (unsigned i = 0; i < ARRAY_LENGTH(darknames_reasons); ++i) {
+    if (darknames_reasons[i].reason == reason)
+      return darknames_reasons[i].description;
+  }
+  return "it is not what the registry signed";
+}
+
+/** The token that a state is known by in the control port. */
+static const char *
+state_token(darknames_state_t state)
+{
+  switch (state) {
+    case DARKNAMES_STATE_NONE:
+      return "none";
+    case DARKNAMES_STATE_VALID:
+      return "valid";
+    case DARKNAMES_STATE_EXPIRED:
+      return "expired";
+  }
+  return "none";
+}
+
 /** The snapshot that names are resolved from, or NULL if there is none. */
 static darknames_snapshot_t *current_snapshot = NULL;
 /** The root key that current_snapshot was verified with, in base64. */
 static char *current_root_key = NULL;
 /** When we last looked at the snapshot file. */
 static time_t last_checked = 0;
+/** When we last examined the snapshot file, and what came of it. A file
+ * that has not changed is not examined again, and both stay as they were. */
+static time_t last_examined_at = 0;
+static darknames_reason_t last_reason = DARKNAMES_REASON_NONE;
 /** How the snapshot file ended when we last examined it, whether or not what
  * it held was any good. A snapshot ends with its signature, so two that
  * differ anywhere end differently: this is how we tell that the file has
@@ -532,7 +596,6 @@ maybe_reload(time_t now)
   ed25519_public_key_t root_key;
   darknames_freshness_t accepted;
   darknames_snapshot_t *snapshot;
-  const char *problem = NULL;
   struct stat st;
   char *fname, *text;
   bool key_changed;
@@ -552,13 +615,19 @@ maybe_reload(time_t now)
       current_root_key = tor_strdup(root_key_base64);
     examined_tail[0] = '\0';
   }
-  if (!root_key_base64 || !parse_public_key(root_key_base64, &root_key))
+  if (!root_key_base64 || !parse_public_key(root_key_base64, &root_key)) {
+    last_reason = DARKNAMES_REASON_NO_ROOT_KEY;
+    last_examined_at = now;
     return;
+  }
 
   fname = get_datadir_fname2("dark_names", "snapshot");
   text = read_file_to_str(fname, RFTS_BIN | RFTS_IGNORE_MISSING, &st);
-  if (!text)
+  if (!text) {
+    last_reason = DARKNAMES_REASON_NO_FILE;
+    last_examined_at = now;
     goto done;
+  }
   {
     const size_t len = (size_t)st.st_size;
     const size_t tail_len = MIN(len, sizeof(examined_tail) - 1);
@@ -571,19 +640,21 @@ maybe_reload(time_t now)
     memcpy(examined_tail, tail, tail_len);
     examined_tail[tail_len] = '\0';
   }
+  last_examined_at = now;
 
   snapshot = darknames_snapshot_parse(text, (size_t)st.st_size, &root_key, now,
                                       read_accepted(&accepted) ? &accepted
                                                                : NULL,
-                                      &problem);
+                                      &last_reason);
   if (!snapshot) {
     log_fn_ratelim(&problem_limit, LOG_WARN, LD_GENERAL,
                    "Not using the names snapshot in %s: %s.",
-                   escaped(fname), problem);
+                   escaped(fname), reason_description(last_reason));
     goto done;
   }
   darknames_snapshot_free(current_snapshot);
   current_snapshot = snapshot;
+  last_reason = DARKNAMES_REASON_NONE;
   write_accepted(snapshot);
   log_notice(LD_GENERAL, "Loaded a names snapshot with %d names.",
              darknames_snapshot_n_names(snapshot));
@@ -608,6 +679,45 @@ darknames_lookup(const char *name, char *address_out)
   if (!current_snapshot)
     return DARKNAME_UNAVAILABLE;
   return darknames_snapshot_lookup(current_snapshot, name, now, address_out);
+}
+
+/** Set <b>out</b> to the snapshot as we see it now. The file is looked at
+ * again first, unless it was looked at a moment ago. */
+void
+darknames_get_status(darknames_status_t *out)
+{
+  const time_t now = approx_time();
+
+  maybe_reload(now);
+  memset(out, 0, sizeof(*out));
+  out->reason = last_reason;
+  out->checked_at = last_examined_at;
+  if (!current_snapshot)
+    return;
+  out->valid_until = current_snapshot->valid_until;
+  out->head_index = current_snapshot->head_index;
+  out->names = darknames_snapshot_n_names(current_snapshot);
+  if (now < 0 || (uint64_t)now > current_snapshot->valid_until ||
+      (uint64_t)now > current_snapshot->certificate_expires)
+    out->state = DARKNAMES_STATE_EXPIRED;
+  else
+    out->state = DARKNAMES_STATE_VALID;
+}
+
+/** Put the status in the one line that the control port answers with, and
+ * return a newly allocated string. It says nothing about any name. */
+char *
+darknames_status_format(const darknames_status_t *status)
+{
+  char *line = NULL;
+
+  tor_asprintf(&line,
+               "state=%s reason=%s valid_until=%"PRIu64" head_index=%"PRIu64
+               " names=%d checked_at=%"PRId64,
+               state_token(status->state), reason_token(status->reason),
+               status->valid_until, status->head_index, status->names,
+               (int64_t)status->checked_at);
+  return line;
 }
 
 /** Map from a name to the address that it is pinned to, or NULL if the pins
@@ -771,5 +881,7 @@ darknames_free_all(void)
   strmap_free(pins, tor_free_);
   pins_on_disk = -1;
   last_checked = 0;
+  last_examined_at = 0;
+  last_reason = DARKNAMES_REASON_NONE;
   examined_tail[0] = '\0';
 }

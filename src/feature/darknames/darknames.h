@@ -45,6 +45,60 @@ const char *darknames_get_pin(const char *name);
 void darknames_note_connected(const char *name, const char *address);
 bool darknames_forget_pin(const char *name);
 
+/** What names are resolved from right now. */
+typedef enum darknames_state_t {
+  /** There is no snapshot that we trust. */
+  DARKNAMES_STATE_NONE,
+  /** A snapshot is in force. */
+  DARKNAMES_STATE_VALID,
+  /** We hold a snapshot, but it is out of date: names do not resolve. */
+  DARKNAMES_STATE_EXPIRED,
+} darknames_state_t;
+
+/** Why the snapshot file was not taken the last time we looked at it. */
+typedef enum darknames_reason_t {
+  /** It was taken: there was nothing wrong with it. */
+  DARKNAMES_REASON_NONE,
+  /** There is no root key to check it against. */
+  DARKNAMES_REASON_NO_ROOT_KEY,
+  /** It is not there, or cannot be read. */
+  DARKNAMES_REASON_NO_FILE,
+  /** It is not made the way the format says. */
+  DARKNAMES_REASON_MALFORMED,
+  /** Its signing key is not certified by the root key. */
+  DARKNAMES_REASON_BAD_CERTIFICATE,
+  /** It is not signed by the signing key. */
+  DARKNAMES_REASON_BAD_SIGNATURE,
+  /** It says that it was never valid. */
+  DARKNAMES_REASON_NEVER_VALID,
+  /** It is no longer valid. */
+  DARKNAMES_REASON_EXPIRED,
+  /** The certificate of its signing key has expired. */
+  DARKNAMES_REASON_CERTIFICATE_EXPIRED,
+  /** It is older than one that was accepted before. */
+  DARKNAMES_REASON_ROLLBACK,
+} darknames_reason_t;
+
+/** The snapshot as this daemon sees it, for the control port. It holds no
+ * name: only what is true of the snapshot as a whole. */
+typedef struct darknames_status_t {
+  /** What names are resolved from, if anything. */
+  darknames_state_t state;
+  /** Why the file was not taken, or DARKNAMES_REASON_NONE if it was. */
+  darknames_reason_t reason;
+  /** valid-until of the snapshot in force, or 0 if there is none. */
+  uint64_t valid_until;
+  /** Head of the log that the snapshot in force came from, or 0. */
+  uint64_t head_index;
+  /** How many names the snapshot in force holds, or 0. */
+  int names;
+  /** When the snapshot file was last examined; 0 if it never was. */
+  time_t checked_at;
+} darknames_status_t;
+
+void darknames_get_status(darknames_status_t *out);
+char *darknames_status_format(const darknames_status_t *status);
+
 void darknames_free_all(void);
 
 #ifdef DARKNAMES_PRIVATE
@@ -65,7 +119,7 @@ STATIC darknames_snapshot_t *darknames_snapshot_parse(
                                 const struct ed25519_public_key_t *root_key,
                                 time_t now,
                                 const darknames_freshness_t *accepted,
-                                const char **problem_out);
+                                darknames_reason_t *problem_out);
 STATIC darkname_result_t darknames_snapshot_lookup(
                                 const darknames_snapshot_t *snapshot,
                                 const char *name, time_t now,

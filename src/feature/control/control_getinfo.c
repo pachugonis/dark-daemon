@@ -30,6 +30,7 @@
 #include "feature/control/control_getinfo.h"
 #include "feature/control/control_proto.h"
 #include "feature/control/getinfo_geoip.h"
+#include "feature/darknames/darknames.h"
 #include "feature/dircache/dirserv.h"
 #include "feature/dirclient/dirclient.h"
 #include "feature/dirclient/dlstatus.h"
@@ -1466,6 +1467,25 @@ getinfo_helper_sr(control_connection_t *control_conn,
   return 0;
 }
 
+/** Implementation helper for GETINFO: what the name registry snapshot is,
+ * and why the file was not taken. It never says anything about a name. */
+static int
+getinfo_helper_darknames(control_connection_t *control_conn,
+                         const char *question, char **answer,
+                         const char **errmsg)
+{
+  (void) control_conn;
+  (void) errmsg;
+
+  if (!strcmp(question, "darknames/status")) {
+    darknames_status_t status;
+    darknames_get_status(&status);
+    *answer = darknames_status_format(&status);
+  }
+
+  return 0;
+}
+
 /** Callback function for GETINFO: on a given control connection, try to
  * answer the question <b>q</b> and store the newly-allocated answer in
  * *<b>a</b>. If an internal error occurs, return -1 and optionally set
@@ -1613,6 +1633,8 @@ static const getinfo_item_t getinfo_items[] = {
   ITEM("orconn-status", events, "A list of current OR connections."),
   ITEM("dormant", misc,
        "Is Tor dormant (not building circuits because it's idle)?"),
+  ITEM("darknames/status", darknames,
+       "The name registry snapshot in use, and why the file was not used."),
   PREFIX("address-mappings/", events, NULL),
   DOC("address-mappings/all", "Current address mappings."),
   DOC("address-mappings/cache", "Current cached DNS replies."),
