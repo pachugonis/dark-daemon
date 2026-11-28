@@ -44,6 +44,7 @@ darkname_result_t darknames_lookup(const char *name, char *address_out);
 const char *darknames_get_pin(const char *name);
 void darknames_note_connected(const char *name, const char *address);
 bool darknames_forget_pin(const char *name);
+int darknames_forget_all(void);
 
 /** What names are resolved from right now. */
 typedef enum darknames_state_t {

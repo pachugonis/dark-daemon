@@ -1101,6 +1101,56 @@ test_dark_names_pins(void *arg)
   tor_free(text);
 }
 
+/** Every pin can be forgotten at once, and the file that lists the names is
+ * emptied with them. */
+static void
+test_dark_names_forget_all(void *arg)
+{
+  (void)arg;
+  or_options_t *options = get_options_mutable();
+  char *fname = NULL, *text = NULL;
+
+  use_names_directory("dark_names_forget_all");
+  options->DarkNamesPinsOnDisk = 1;
+  fname = get_datadir_fname2("dark_names", "pins");
+
+  /* Nothing to forget is not an error. */
+  tt_int_op(darknames_forget_all(), OP_EQ, 0);
+
+  darknames_note_connected("site", DARK_VECTOR_ADDRESS_SITE);
+  darknames_note_connected("shop", DARK_VECTOR_ADDRESS_SHOP);
+  tt_int_op(darknames_forget_all(), OP_EQ, 2);
+  tt_ptr_op(darknames_get_pin("site"), OP_EQ, NULL);
+  tt_ptr_op(darknames_get_pin("shop"), OP_EQ, NULL);
+  text = read_file_to_str(fname, RFTS_BIN, NULL);
+  tt_assert(text);
+  tt_str_op(text, OP_EQ, "");
+  tor_free(text);
+
+  /* The names that were forgotten are pinned anew by the next connection. */
+  darknames_note_connected("site", DARK_VECTOR_ADDRESS_SHOP);
+  tt_str_op(darknames_get_pin("site"), OP_EQ, DARK_VECTOR_ADDRESS_SHOP);
+  tt_int_op(darknames_forget_all(), OP_EQ, 1);
+  tt_int_op(darknames_forget_all(), OP_EQ, 0);
+  text = read_file_to_str(fname, RFTS_BIN, NULL);
+  tt_assert(text);
+  tt_str_op(text, OP_EQ, "");
+  tor_free(text);
+
+  /* Kept in memory alone, they are forgotten the same way, and no file is
+   * left behind. */
+  options->DarkNamesPinsOnDisk = 0;
+  darknames_note_connected("shop", DARK_VECTOR_ADDRESS_SHOP);
+  tt_int_op(darknames_forget_all(), OP_EQ, 1);
+  tt_ptr_op(darknames_get_pin("shop"), OP_EQ, NULL);
+  tt_int_op(file_status(fname), OP_EQ, FN_NOENT);
+
+ done:
+  darknames_free_all();
+  tor_free(fname);
+  tor_free(text);
+}
+
 /** Make the request for <b>host</b> on a new connection, which is expected
  * to go on as a request for a service. Return the connection. */
 static entry_connection_t *
@@ -1209,6 +1259,7 @@ struct testcase_t dark_tests[] = {
   DARK_TEST(names_are_not_logged, TT_FORK),
   DARK_TEST(client_resolves_names, TT_FORK),
   DARK_TEST(names_pins, TT_FORK),
+  DARK_TEST(names_forget_all, TT_FORK),
   DARK_TEST(client_holds_names_to_pins, TT_FORK),
   END_OF_TESTCASES
 };

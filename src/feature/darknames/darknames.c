@@ -801,7 +801,10 @@ static void
 pins_remove_file(void)
 {
   char *fname = get_datadir_fname2("dark_names", "pins");
-  if (file_status(fname) == FN_FILE) {
+  const file_status_t status = file_status(fname);
+  /* An empty file lists no names, but it is still a file that memory-only
+   * mode has asked not to keep. */
+  if (status == FN_FILE || status == FN_EMPTY) {
     if (tor_unlink(fname) < 0)
       log_warn(LD_GENERAL, "Could not remove %s.", escaped(fname));
     else
@@ -870,6 +873,26 @@ darknames_forget_pin(const char *name)
   if (pins_on_disk)
     pins_write();
   return true;
+}
+
+/** Forget every pin, so that each name is pinned anew at the next connection
+ * by it. The file that lists the names is emptied with them. Return the
+ * number of pins that were forgotten. */
+int
+darknames_forget_all(void)
+{
+  strmap_t *map = get_pins();
+  int n = strmap_size(map);
+
+  if (n == 0)
+    return 0;
+  /* The names go first: what is left of them must not be written back. */
+  strmap_free(pins, tor_free_);
+  pins = strmap_new();
+  if (pins_on_disk)
+    pins_write();
+  log_notice(LD_GENERAL, "Forgot every pinned name.");
+  return n;
 }
 
 /** Free all storage held in this file. */
